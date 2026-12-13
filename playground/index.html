@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot arm playground</title>
+<meta name="claude:search" content="An interactive 2D robot arm you steer with the mouse or a finger: it solves inverse kinematics live, grabs coloured blocks and drops them into a bin for reward, and a scripted policy drives when you let go. A second tab trains policies from scratch with evolution strategies, learning to pick up trash and throw it into a bin, or to reach a target, and plots the reward curve. Also known as a pick-and-place simulator, manipulator toy or reinforcement learning demo.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0f1a;--panel:#111827;--line:#1f2937;--ink:#e5e7eb;--mute:#94a3b8;--cyan:#22d3ee;--violet:#a78bfa;--pink:#f472b6}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+header{padding:20px max(4vw,16px) 8px;display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline;justify-content:space-between}
+h1{margin:0;font:700 clamp(28px,4vw,40px)/1.05 "Space Grotesk",Inter,sans-serif}
+header p{margin:0;color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:8px max(4vw,16px) 24px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 300px}}
+#stage{position:relative;border-radius:16px;overflow:hidden;background:#0d1322;border:1px solid var(--line)}
+canvas{display:block;width:100%;height:clamp(320px,62vh,640px);touch-action:none;cursor:crosshair}
+#status{position:absolute;left:14px;top:12px;font-size:14px;color:var(--mute);background:#0b0f1acc;padding:4px 10px;border-radius:999px}
+#status b{color:var(--cyan);font-weight:600}
+aside{display:grid;gap:14px;align-content:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+h2{margin:0 0 8px;font:600 15px/1.2 Inter,sans-serif;color:var(--mute)}
+#reward{font:700 52px/1 "Space Grotesk",sans-serif;color:var(--pink)}
+.row{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.row span:last-child{font-variant-numeric:tabular-nums}
+.gauge{position:relative;height:6px;border-radius:3px;background:var(--line);margin:4px 0 10px}
+.gauge i{position:absolute;top:-4px;width:4px;height:14px;border-radius:2px;background:var(--cyan);transform:translateX(-2px)}
+.gauge::after{content:"";position:absolute;left:50%;top:-2px;width:1px;height:10px;background:#334155}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+button{font:600 15px Inter,sans-serif;color:var(--ink);background:#1e293b;border:1px solid #334155;border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button:hover{background:#273449}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button[aria-pressed=true]{background:var(--cyan);color:#06202a;border-color:var(--cyan)}
+small{color:var(--mute);font-size:13px}
+nav{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px}
+nav a{color:var(--mute);text-decoration:none;font-weight:600;padding:8px 16px;border-radius:9px;min-height:40px;display:flex;align-items:center}
+nav a[aria-current=page]{background:#1e293b;color:var(--ink)}
+nav a:focus-visible{outline:2px solid var(--cyan)}
+[hidden]{display:none!important}
+#big{font:700 52px/1 "Space Grotesk",sans-serif;color:var(--cyan)}
+#curve{display:block;width:100%;height:120px;margin-top:6px}
+kbd{font:13px ui-monospace,Menlo,monospace;background:#1e293b;border:1px solid #334155;border-radius:5px;padding:0 5px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Robot arm playground</h1>
+    <p id="lede">Move to steer the gripper · click to grab or drop · fill the bin</p>
+  </div>
+  <nav aria-label="Mode"><a href="#play" id="tab-play">Play</a><a href="#learn" id="tab-learn">Learn</a></nav>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="cv" tabindex="0" aria-label="Robot arm scene. Move the pointer to steer, click or press space to grab and drop."></canvas>
+    <div id="status">Policy is <b>driving</b> — move your mouse to take over</div>
+  </div>
+  <aside>
+    <section class="learn">
+      <h2 id="sh">Success rate · lands in the bin</h2>
+      <div id="big">0%</div>
+      <small id="gen">Generation 0</small>
+      <svg id="curve" aria-label="Average reward per generation"></svg>
+      <small id="cap">Average reward per generation, higher is better</small>
+    </section>
+    <section class="learn">
+      <h2>Training</h2>
+      <div class="btns" role="group" aria-label="Task" style="margin-bottom:8px">
+        <button id="t-throw" aria-pressed="true">Clean up</button>
+        <button id="t-reach" aria-pressed="false">Reach</button>
+      </div>
+      <div class="btns">
+        <button id="pause" aria-pressed="false">Pause</button>
+        <button id="speed" aria-pressed="false">Speed 1×</button>
+        <button id="restart">Start over</button>
+      </div>
+      <p><small id="ldesc"></small></p>
+    </section>
+    <section class="play">
+      <h2>Episode reward</h2>
+      <div id="reward">0</div>
+      <small id="picks">0 picks · +1 per block in the bin</small>
+    </section>
+    <section>
+      <h2>Joints</h2>
+      <div id="joints"></div>
+      <div class="row"><span>Gripper</span><span id="grip">open</span></div>
+      <div class="row"><span>End effector</span><span id="ee">–</span></div>
+    </section>
+    <section class="play">
+      <h2>Controls</h2>
+      <div class="btns">
+        <button id="auto" aria-pressed="true">Policy</button>
+        <button id="elbow" aria-pressed="true">Elbow up</button>
+        <button id="reset">Reset</button>
+      </div>
+      <p><small><kbd>Space</kbd> grab / drop · arrow keys nudge · idle for 6 s and the policy takes back over</small></p>
+    </section>
+  </aside>
+</main>
+<script src="rl.js"></script>
+<script>
+{
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const L1=1.0,L2=0.85,L3=0.32,SH={x:0,y:0.55},BS=0.2;
+const BIN={x0:-1.75,x1:-1.05,h:0.34,t:0.05};
+const COLS=['#22d3ee','#a78bfa','#f472b6','#facc15','#34d399'];
+const VIEW={x0:-2.1,x1:2.2,y0:-0.32,y1:2.05};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W=0,H=0,S=1,OX=0,OY=0;
+let q=[1.6,-1.9,-1.2],grip=0,gripCmd=false,held=null;
+let target={x:0.9,y:0.7},mode='auto',elbowUp=true,lastInput=0;
+let reward=0,picks=0,blocks=[],trail=[],phase='seek',pick=null,wait=0;
+let view='play',ltask='throw',es,cre,tes,er,lq,lt,lk,acc=0,paused=false,fast=false,curves={reach:[],throw:[]},succs={reach:0,throw:0},ltrail=[];
+let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,plan=null,tk=0,fb=null,ftrail=[],tres=null,trashPick=null;
+function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ES(sd());cre=RL.ES(sd(),RL.trashTarget);tes=RL.ThrowES(sd());er=RL.rng(sd());curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean()}
+function newClean(){const x=trashPick!==null?trashPick:RL.sampleTrash(er);trashPick=null;trash={x,y:1.5,vy:0};tph='spawn';tt=0;rk=0;fb=null;tres=null;ftrail=[];ltrail=[]}
+function newEpisode(){lq=RL.sampleStart(er);lt=RL.sampleTarget(er);lk=0;ltrail=[]}
+newTraining();
+
+function spawnX(){
+  for(let i=0;i<30;i++){const x=0.55+Math.random()*1.2;if(blocks.every(b=>b.state==='held'||Math.abs(b.x-x)>BS*1.25))return x}
+  return 0.55+Math.random()*1.2;
+}
+function reset(){
+  blocks=[0.62,0.98,1.34,1.70].map((x,i)=>({x,y:BS/2,vy:0,c:COLS[i],state:'rest',scored:false,t:0}));
+  blocks.push({x:0.98,y:BS*1.5,vy:0,c:COLS[4],state:'rest',scored:false,t:0});
+  held=null;gripCmd=false;reward=0;picks=0;phase='seek';pick=null;trail=[];
+}
+reset();
+const hot=window.claude&&window.claude.hot;
+if(hot&&hot.data&&typeof hot.data.reward==='number'){reward=hot.data.reward;picks=hot.data.picks||0}
+if(hot&&hot.snapshot)hot.snapshot(()=>({reward,picks}));
+
+function resize(){
+  const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;
+  W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+  S=Math.min(W/(VIEW.x1-VIEW.x0),H/(VIEW.y1-VIEW.y0));
+  OX=W/2-S*(VIEW.x0+VIEW.x1)/2;OY=H+S*VIEW.y0;
+}
+const ro=new ResizeObserver(resize);ro.observe(cv);
+const X=x=>OX+x*S,Y=y=>OY-y*S;
+const toWorld=(px,py)=>({x:(px-OX)/S,y:(OY-py)/S});
+
+function fk(a){
+  const p1={x:SH.x+L1*Math.cos(a[0]),y:SH.y+L1*Math.sin(a[0])};
+  const a2=a[0]+a[1],p2={x:p1.x+L2*Math.cos(a2),y:p1.y+L2*Math.sin(a2)};
+  const a3=a2+a[2],g={x:p2.x+L3*Math.cos(a3),y:p2.y+L3*Math.sin(a3)};
+  return {p1,p2,g,a2,a3};
+}
+function ik(t){
+  const w={x:t.x,y:t.y+L3};
+  let dx=w.x-SH.x,dy=w.y-SH.y,d=Math.hypot(dx,dy);
+  const dmax=L1+L2-1e-3,dmin=Math.abs(L1-L2)+0.05;
+  if(d>dmax){dx*=dmax/d;dy*=dmax/d;d=dmax}
+  if(d<dmin){const k=dmin/(d||1);dx*=k;dy*=k;d=dmin}
+  const c2=Math.max(-1,Math.min(1,(d*d-L1*L1-L2*L2)/(2*L1*L2)));
+  const side=dx>=0?1:-1,s2=(elbowUp?-1:1)*side*Math.sqrt(1-c2*c2);
+  const q2=Math.atan2(s2,c2),q1=Math.atan2(dy,dx)-Math.atan2(L2*s2,L1+L2*c2);
+  return [q1,q2,-Math.PI/2-q1-q2];
+}
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+function clampTarget(t){
+  t.y=Math.max(BS/2,Math.min(1.85,t.y));t.x=Math.max(-1.95,Math.min(2.05,t.x));
+  const dx=t.x-SH.x,dy=t.y+L3-SH.y,d=Math.hypot(dx,dy),m=L1+L2-0.01;
+  if(d>m){t.x=SH.x+dx*m/d;t.y=SH.y+dy*m/d-L3}
+  return t;
+}
+
+function toggleGrip(){
+  gripCmd=!gripCmd;
+  const g=fk(q).g;
+  if(gripCmd){
+    let best=null,bd=BS*0.65;
+    for(const b of blocks){if(b.scored||b.state==='held')continue;const d=Math.hypot(b.x-g.x,b.y-g.y);if(d<bd){bd=d;best=b}}
+    if(best){held=best;best.state='held';picks++}
+  }else if(held){held.state='fall';held.vy=0;held=null}
+}
+
+function support(b){
+  let s=0;
+  for(const wx of [BIN.x0-BIN.t/2,BIN.x1+BIN.t/2])if(Math.abs(b.x-wx)<BS/2+BIN.t/2)s=Math.max(s,BIN.h);
+  for(const o of blocks){if(o===b||o.state==='held')continue;if(Math.abs(o.x-b.x)<BS*0.92&&o.y<b.y-1e-4)s=Math.max(s,o.y+BS/2)}
+  return s;
+}
+function physics(dt){
+  for(const b of blocks){
+    if(b.state==='held'){const g=fk(q).g;b.x=g.x;b.y=g.y;continue}
+    const s=support(b);
+    if(b.y-BS/2>s+1e-4){b.vy-=9.8*dt;b.y+=b.vy*dt;b.state='fall';if(b.y-BS/2<=s){b.y=s+BS/2;b.vy=0;b.state='rest'}}
+    else{b.y=s+BS/2;b.vy=0;b.state='rest'}
+    if(b.state==='rest'&&!b.scored&&b.x>BIN.x0&&b.x<BIN.x1&&b.y<BIN.h){b.scored=true;b.t=0;reward++}
+    if(b.scored){b.t+=dt;if(b.t>1.4){b.scored=false;b.x=spawnX();b.y=1.9;b.vy=0;b.state='fall'}}
+  }
+}
+
+function policy(dt){
+  const binC=(BIN.x0+BIN.x1)/2;let wp=null;
+  const g=fk(q).g;
+  if(phase==='seek'){
+    if(held){phase='carry'}else{
+      const c=blocks.filter(b=>b.state==='rest'&&!b.scored&&b.x>-0.9).sort((a,b)=>b.y-a.y||Math.abs(a.x-0.9)-Math.abs(b.x-0.9));
+      pick=c[0]||null;
+      if(gripCmd)gripCmd=false;
+      phase=pick?'above':'idle';
+    }
+  }
+  if(phase==='idle'){wp={x:0.9,y:0.85};if(Math.random()<dt)phase='seek'}
+  if(phase==='above')wp={x:pick.x,y:pick.y+0.45};
+  if(phase==='down')wp={x:pick.x,y:pick.y};
+  if(phase==='grip'){wp={x:pick.x,y:pick.y};wait-=dt;if(wait<=0){if(!held)toggleGrip();phase=held?'up':'seek'}}
+  if(phase==='up')wp={x:held?held.x:target.x,y:0.95};
+  if(phase==='carry')wp={x:binC,y:0.95};
+  if(phase==='lower')wp={x:binC,y:0.55};
+  if(phase==='drop'){wp={x:binC,y:0.55};wait-=dt;if(wait<=0){if(held)toggleGrip();phase='rise'}}
+  if(phase==='rise')wp={x:binC,y:0.95};
+  if(!wp)return;
+  const dx=wp.x-target.x,dy=wp.y-target.y,d=Math.hypot(dx,dy),v=1.7*dt;
+  if(d>v){target.x+=dx/d*v;target.y+=dy/d*v}else{target.x=wp.x;target.y=wp.y}
+  const there=d<0.01&&Math.hypot(g.x-wp.x,g.y-wp.y)<0.03;
+  if(!there)return;
+  const next={above:'down',down:'grip',up:'carry',carry:'lower',lower:'drop',rise:'seek'}[phase];
+  if(next){phase=next;if(next==='grip')wait=0.3;if(next==='drop')wait=0.35}
+  if(phase==='above'&&pick&&pick.state!=='rest')phase='seek';
+}
+
+function step(dt){
+  if(view==='learn'){learnStep(dt);return}
+  if(view==='play'&&mode==='manual'&&performance.now()-lastInput>6000)setMode('auto');
+  if(mode==='auto')policy(dt);
+  clampTarget(target);
+  const d=ik(target),k=1-Math.exp(-14*dt),vmax=3.2*dt;
+  for(let i=0;i<3;i++){let e=wrap(d[i]-q[i])*k;e=Math.max(-vmax,Math.min(vmax,e));q[i]=wrap(q[i]+e)}
+  const gt=gripCmd?(held?0.55:1):0;grip+=(gt-grip)*(1-Math.exp(-16*dt));
+  physics(dt);
+  const g=fk(q).g;trail.push({x:g.x,y:g.y});if(trail.length>70)trail.shift();
+}
+
+function learnStep(dt){
+  if(paused)return;
+  if(ltask==='throw'){acc+=dt*(fast?8:1);while(acc>=RL.TDT){acc-=RL.TDT;tstep(RL.TDT)}return}
+  acc+=dt*30*(fast?8:1);
+  while(acc>=1){
+    acc--;
+    const a=RL.act(es.w,lq,lt);for(let j=0;j<3;j++)lq[j]+=a[j]*RL.DT;
+    const g=fk(lq).g;ltrail.push({x:g.x,y:g.y});if(ltrail.length>RL.T)ltrail.shift();
+    if(++lk>=RL.T){curves.reach.push(es.step());if(curves.reach.length>160)curves.reach.shift();succs.reach=RL.successRate(es.w,RL.rng(5),30);newEpisode();drawCurve()}
+  }
+}
+const ease=(k)=>k*k*(3-2*k);
+function tstep(h){
+  tt+=h;
+  const BC=RL.BIN.c;
+  if(tph==='return'){const k=Math.min(1,tt/0.5);tq=tq0.map((v,j)=>v+(tgo[j]-v)*ease(k));if(k>=1){tph='spawn';tt=0}}
+  else if(tph==='spawn'){trash.vy-=RL.GRAV*h;trash.y+=trash.vy*h;if(trash.y<=BS/2){trash.y=BS/2;trash.vy=0;tph='reach';tt=0;rk=0;ltrail=[]}}
+  else if(tph==='reach'){
+    if(rk++%2===0){const a=RL.act(cre.w,tq,trash);for(let j=0;j<3;j++)tq[j]+=a[j]*RL.DT;const g=fk(tq).g;ltrail.push({x:g.x,y:g.y})}
+    const g=fk(tq).g,d=Math.hypot(g.x-trash.x,g.y-trash.y);
+    if(d<0.05||rk>=RL.T*2){if(d<0.08){tph='grab';tt=0}else{tres={pick:false,miss:d};tph='result';tt=0}}
+  }
+  else if(tph==='grab'){if(tt>0.2){tq0=tq.slice();tgo=RL.liftPose(trash.x);tph='lift';tt=0}}
+  else if(tph==='lift'){const k=Math.min(1,tt/0.5);tq=tq0.map((v,j)=>v+(tgo[j]-v)*ease(k));if(k>=1){plan=RL.throwSim(tes.w,trash.x,true);tk=0;tph='swing';tt=0}}
+  else if(tph==='swing'){tq=plan.path[Math.min(tk++,plan.path.length-1)].slice();if(tk>=plan.path.length){const r=plan.rel;fb={x:r.x,y:r.y,vx:r.vx,vy:r.vy,a:0,rest:false};ftrail=[];tph='fly';tt=0}}
+  else if(tph==='fly'){
+    const py=fb.y,half=RL.BIN.w/2,inner=half-BS/2,near=Math.abs(fb.x-BC)<half+BS/2;
+    fb.vy-=RL.GRAV*h;fb.x+=fb.vx*h;fb.y+=fb.vy*h;fb.a-=fb.vx*h*2;
+    if(ftrail.length<400)ftrail.push({x:fb.x,y:fb.y});
+    if(py>RL.BIN.h&&fb.y<=RL.BIN.h&&near){
+      if(plan.inside){fb.x=Math.max(BC-inner,Math.min(BC+inner,fb.x));fb.vx=0}
+      else{fb.vx=Math.sign(fb.x-BC||1)*Math.max(0.6,Math.abs(fb.vx)*0.35);fb.vy=Math.abs(fb.vy)*0.25;fb.y=RL.BIN.h+0.001}
+    }
+    if(fb.y<=BS/2){fb.y=BS/2;fb.rest=true}
+    if(Math.abs(fb.x)>3.2||fb.y<-1)fb.rest=true;
+    if(fb.rest){tres={pick:true,inside:plan.inside,miss:plan.miss};tph='result';tt=0}
+  }
+  else if(tph==='result'&&tt>0.8){
+    for(let i=0,n=fast?5:1;i<n;i++){cre.step();tes.step()}
+    succs.throw=RL.cleanSuccess(cre.w,tes.w,20);curves.throw.push(succs.throw);if(curves.throw.length>160)curves.throw.shift();drawCurve();
+    tq0=tq.slice();tgo=RL.sampleStart(er);newClean();tph='return';tt=0;
+  }
+}
+function drawCurve(){
+  const svg=$('curve'),w=svg.clientWidth||260,h=120,curve=curves[ltask];
+  if(curve.length<2){svg.innerHTML='';return}
+  const pct=ltask==='throw',lo=pct?0:Math.min(...curve,-0.2),hi=pct?1:Math.max(0,...curve),n=curve.length;
+  const pts=curve.map((r,i)=>`${(i/(n-1)*(w-8)+4).toFixed(1)},${(8+(hi-r)/(hi-lo)*(h-16)).toFixed(1)}`).join(' ');
+  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+  svg.innerHTML=`<line x1="0" x2="${w}" y1="8" y2="8" stroke="#334155" stroke-dasharray="3 5"/><polyline points="${pts}" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"/><circle cx="${pts.split(' ').pop().split(',')[0]}" cy="${pts.split(' ').pop().split(',')[1]}" r="4" fill="#f472b6"/>`;
+}
+const roc=new ResizeObserver(drawCurve);roc.observe($('curve'));
+function capsule(a,b,w,base,hi){
+  ctx.lineCap='round';
+  ctx.strokeStyle='#05080f88';ctx.lineWidth=w+6;line(a,b);
+  ctx.strokeStyle=base;ctx.lineWidth=w;line(a,b);
+  const nx=-(b.y-a.y),ny=b.x-a.x,n=Math.hypot(nx,ny)||1,o=w*0.22;
+  const ox=nx/n*o,oy=ny/n*o;
+  ctx.strokeStyle=hi;ctx.lineWidth=w*0.28;line({x:a.x+ox/S,y:a.y+oy/S},{x:b.x+ox/S,y:b.y+oy/S});
+}
+function line(a,b){ctx.beginPath();ctx.moveTo(X(a.x),Y(a.y));ctx.lineTo(X(b.x),Y(b.y));ctx.stroke()}
+function joint(p,r,core){
+  ctx.fillStyle='#0b1220';ctx.beginPath();ctx.arc(X(p.x),Y(p.y),r+3,0,7);ctx.fill();
+  ctx.fillStyle='#cbd5e1';ctx.beginPath();ctx.arc(X(p.x),Y(p.y),r,0,7);ctx.fill();
+  ctx.fillStyle=core;ctx.beginPath();ctx.arc(X(p.x),Y(p.y),r*0.5,0,7);ctx.fill();
+}
+function rrect(x,y,w,h,r){ctx.beginPath();ctx.roundRect?ctx.roundRect(x,y,w,h,r):ctx.rect(x,y,w,h)}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  // backdrop
+  const sky=ctx.createLinearGradient(0,0,0,Y(0));sky.addColorStop(0,'#0d1322');sky.addColorStop(1,'#131b30');
+  ctx.fillStyle=sky;ctx.fillRect(0,0,W,Y(0));
+  ctx.strokeStyle='#ffffff0a';ctx.lineWidth=1;
+  for(let x=Math.ceil(VIEW.x0*4)/4;x<VIEW.x1+1;x+=0.25){ctx.beginPath();ctx.moveTo(X(x),0);ctx.lineTo(X(x),Y(0));ctx.stroke()}
+  for(let y=0.25;y<VIEW.y1+1;y+=0.25){ctx.beginPath();ctx.moveTo(0,Y(y));ctx.lineTo(W,Y(y));ctx.stroke()}
+  // reach arc
+  ctx.setLineDash([3,7]);ctx.strokeStyle='#a78bfa33';ctx.beginPath();ctx.arc(X(SH.x),Y(SH.y),(L1+L2)*S,Math.PI,2*Math.PI);ctx.stroke();ctx.setLineDash([]);
+  // table
+  const tb=ctx.createLinearGradient(0,Y(0),0,H);tb.addColorStop(0,'#1e293b');tb.addColorStop(1,'#0f172a');
+  ctx.fillStyle=tb;ctx.fillRect(0,Y(0),W,H-Y(0));
+  ctx.fillStyle='#334155';ctx.fillRect(0,Y(0),W,3);
+  const P=view==='play',TH=!P&&ltask==='throw';
+  if(P||TH){
+  // bin
+  const B0=P?BIN.x0:RL.BIN.c-RL.BIN.w/2,B1=P?BIN.x1:RL.BIN.c+RL.BIN.w/2;
+  const bx0=X(B0-BIN.t),bx1=X(B1+BIN.t);
+  ctx.fillStyle='#f472b614';ctx.fillRect(X(B0),Y(BIN.h),X(B1)-X(B0),BIN.h*S);
+  ctx.fillStyle='#475569';
+  ctx.fillRect(bx0,Y(BIN.h),BIN.t*S,BIN.h*S);ctx.fillRect(X(B1),Y(BIN.h),BIN.t*S,BIN.h*S);
+  ctx.fillStyle='#f472b6';ctx.fillRect(bx0,Y(BIN.h)-3,BIN.t*S,3);ctx.fillRect(X(B1),Y(BIN.h)-3,BIN.t*S,3);
+  ctx.fillStyle='#f472b6cc';ctx.font=`600 ${Math.max(13,S*0.075)}px Inter,sans-serif`;ctx.textAlign='center';
+  ctx.fillText('bin  +1',(bx0+bx1)/2,Y(0)+Math.max(18,S*0.12));
+  if(TH&&tres){ctx.fillStyle=tres.inside?'#22d3ee':'#f8fafc';ctx.font=`700 ${Math.max(15,S*0.1)}px "Space Grotesk",Inter,sans-serif`;const msg=!tres.pick?'missed the pick-up':tres.inside?'in!':`missed by ${tres.miss.toFixed(2)} m`,mw=ctx.measureText(msg).width/2,mx=tres.pick?(bx0+bx1)/2:X(trash.x);ctx.fillText(msg,Math.max(mw+10,Math.min(W-mw-10,mx)),tres.pick?Y(BIN.h)-Math.max(14,S*0.1):Y(0.45))}
+  }
+  if(P){
+  // shadows on table
+  ctx.fillStyle='#00000055';
+  for(const b of blocks){const h=Math.max(0,b.y-BS/2-support(b)),s=Math.max(0.3,1-h*0.6);
+    if(support(b)===0){ctx.beginPath();ctx.ellipse(X(b.x+h*0.15),Y(0)+2,BS*S*0.6*s,4,0,0,7);ctx.fill()}}
+  }
+  // trail
+  const TR=P?trail:ltrail;
+  if(TH)ftrail.forEach((p,i)=>{if(i%2)return;ctx.fillStyle='#f472b680';ctx.beginPath();ctx.arc(X(p.x),Y(p.y),2,0,7);ctx.fill()});
+  TR.forEach((p,i)=>{ctx.fillStyle=`rgba(34,211,238,${i/TR.length*0.5})`;ctx.beginPath();ctx.arc(X(p.x),Y(p.y),1.6+i/TR.length*1.6,0,7);ctx.fill()});
+  // blocks
+  if(P)for(const b of blocks){
+    const a=b.scored?Math.max(0,1-b.t/1.4):1;ctx.globalAlpha=a;
+    const x=X(b.x-BS/2),y=Y(b.y+BS/2),s=BS*S;
+    ctx.fillStyle=b.c;rrect(x,y,s,s,s*0.14);ctx.fill();
+    ctx.fillStyle='#ffffff40';rrect(x+s*0.1,y+s*0.08,s*0.8,s*0.16,s*0.08);ctx.fill();
+    ctx.fillStyle='#00000030';ctx.fillRect(x+s*0.1,y+s*0.78,s*0.8,s*0.1);
+    ctx.globalAlpha=1;
+  }
+  if(TH&&trash){
+    const held=tph==='grab'||tph==='lift'||tph==='swing',g=fk(tq).g;
+    const b=fb||(held&&tph!=='grab'?{x:g.x,y:g.y,a:0}:{x:trash.x,y:trash.y,a:0}),s=BS*S;
+    ctx.save();ctx.translate(X(b.x),Y(b.y));ctx.rotate(-b.a);
+    ctx.fillStyle='#64748b';rrect(-s*0.36,-s*0.5,s*0.72,s,s*0.12);ctx.fill();
+    ctx.fillStyle=COLS[tes.gen%COLS.length];ctx.fillRect(-s*0.36,-s*0.22,s*0.72,s*0.44);
+    ctx.fillStyle='#ffffff55';ctx.fillRect(-s*0.26,-s*0.46,s*0.1,s*0.92);
+    ctx.fillStyle='#94a3b8';rrect(-s*0.3,-s*0.56,s*0.6,s*0.1,s*0.04);ctx.fill();
+    ctx.restore();
+  }
+  // pedestal
+  const pw=0.42*S;
+  ctx.fillStyle='#1e293b';rrect(X(-0.32),Y(0.1),0.64*S,0.1*S,6);ctx.fill();
+  const pg=ctx.createLinearGradient(X(-0.21),0,X(0.21),0);pg.addColorStop(0,'#e2e8f0');pg.addColorStop(1,'#94a3b8');
+  ctx.fillStyle=pg;rrect(X(-0.21),Y(SH.y),pw,(SH.y-0.08)*S,10);ctx.fill();
+  ctx.fillStyle='#22d3ee';ctx.fillRect(X(-0.21),Y(0.2),pw,0.035*S);
+  // arm
+  const Q=P?q:TH?tq:lq,G=P?grip:TH?((tph==='grab'||tph==='lift'||tph==='swing')?0.6:0):0.15;
+  const f=fk(Q),w1=Math.max(10,S*0.12),w2=Math.max(8,S*0.095);
+  capsule(SH,f.p1,w1,'#cbd5e1','#f8fafc');
+  capsule(f.p1,f.p2,w2,'#cbd5e1','#f8fafc');
+  // gripper
+  const ux=Math.cos(f.a3),uy=Math.sin(f.a3),px=-uy,py=ux;
+  const palm={x:f.p2.x+ux*0.12,y:f.p2.y+uy*0.12};
+  capsule(f.p2,palm,Math.max(7,S*0.07),'#94a3b8','#e2e8f0');
+  const open=BS*0.5+0.06-(BS*0.5+0.06-0.03)*G;
+  ctx.strokeStyle='#e2e8f0';ctx.lineCap='round';ctx.lineWidth=Math.max(5,S*0.045);
+  for(const sd of [-1,1]){
+    const a={x:palm.x+px*open*sd,y:palm.y+py*open*sd},b={x:a.x+ux*(L3-0.02),y:a.y+uy*(L3-0.02)};
+    ctx.strokeStyle='#05080f88';ctx.lineWidth=Math.max(5,S*0.045)+4;line({x:palm.x,y:palm.y},a);line(a,b);
+    ctx.strokeStyle='#e2e8f0';ctx.lineWidth=Math.max(5,S*0.045);line({x:palm.x,y:palm.y},a);line(a,b);
+    ctx.strokeStyle='#f472b6';line({x:b.x-ux*0.05,y:b.y-uy*0.05},b);
+  }
+  joint(SH,Math.max(9,S*0.09),'#22d3ee');joint(f.p1,Math.max(8,S*0.075),'#a78bfa');joint(f.p2,Math.max(6,S*0.06),'#f472b6');
+  // target
+  if(TH)return;
+  if(!P){
+    const tx=X(lt.x),ty=Y(lt.y),d=Math.hypot(f.g.x-lt.x,f.g.y-lt.y),hit=d<0.08;
+    ctx.fillStyle=hit?'#f472b6':'#f472b655';ctx.beginPath();ctx.arc(tx,ty,hit?9:7,0,7);ctx.fill();
+    ctx.strokeStyle='#f472b6';ctx.lineWidth=2;ctx.beginPath();ctx.arc(tx,ty,0.08*S,0,7);ctx.stroke();
+    return;
+  }
+  const tx=X(target.x),ty=Y(target.y);
+  ctx.strokeStyle=mode==='manual'?'#f472b6':'#f472b666';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.arc(tx,ty,9,0,7);ctx.moveTo(tx-15,ty);ctx.lineTo(tx-5,ty);ctx.moveTo(tx+5,ty);ctx.lineTo(tx+15,ty);ctx.moveTo(tx,ty-15);ctx.lineTo(tx,ty-5);ctx.moveTo(tx,ty+5);ctx.lineTo(tx,ty+15);ctx.stroke();
+}
+
+const NAMES=['Shoulder','Elbow','Wrist'];
+$('joints').innerHTML=NAMES.map((n,i)=>`<div class="row"><span>${n}</span><span id="q${i}">0°</span></div><div class="gauge"><i id="g${i}"></i></div>`).join('');
+let uiT=0;
+function ui(){
+  const Q=view==='play'?q:ltask==='throw'?tq:lq;
+  for(let i=0;i<3;i++){const d=wrap(Q[i])*180/Math.PI;$('q'+i).textContent=d.toFixed(1)+'°';$('g'+i).style.left=(50+d/360*100)+'%'}
+  $('grip').textContent=view==='learn'?(ltask==='throw'?((tph==='grab'||tph==='lift'||tph==='swing')?'holding':'open'):'not used'):held?'holding':gripCmd?'closed':'open';
+  const g=fk(Q).g;$('ee').textContent=`${g.x.toFixed(2)}, ${g.y.toFixed(2)} m`;
+  if(view==='learn'){
+    const E=ltask==='throw'?tes:es,C=curves[ltask],PH={return:'getting ready',spawn:'new trash',reach:'reaching',grab:'picking up',lift:'picking up',swing:'throwing',fly:'throwing',result:'scoring'};
+    $('big').textContent=Math.round(succs[ltask]*100)+'%';$('gen').textContent=`Generation ${E.gen} · ${C.length?(ltask==='throw'?'tested on 20 spots':'last reward '+C[C.length-1].toFixed(2)):'random weights'}`;
+    $('status').innerHTML=paused?'Training <b>paused</b>':`Generation <b>${E.gen}</b> · ${ltask==='throw'?PH[tph]:'episode '+Math.round(lk/RL.T*100)+'%'}${fast?(ltask==='throw'?' · 8× speed, 5 generations a round':' · 8× speed'):''}`;
+  }
+  $('reward').textContent=reward;$('picks').textContent=`${picks} picks · +1 per block in the bin`;
+}
+
+function setMode(m){
+  mode=m;$('auto').setAttribute('aria-pressed',m==='auto');
+  $('status').innerHTML=m==='auto'?'Policy is <b>driving</b> — move your mouse to take over':'You are <b>driving</b> — click to grab or drop';
+  if(m==='auto'){phase='seek'}
+}
+function takeOver(){if(view!=='play')return;lastInput=performance.now();if(mode!=='manual'){setMode('manual')}}
+let down=null;
+cv.addEventListener('pointermove',e=>{
+  if(view==='learn')return;
+  if(e.pointerType!=='mouse'&&!down)return;
+  takeOver();const r=cv.getBoundingClientRect();Object.assign(target,toWorld(e.clientX-r.left,e.clientY-r.top));
+});
+cv.addEventListener('pointerdown',e=>{
+  if(view==='learn'){const r=cv.getBoundingClientRect(),t=toWorld(e.clientX-r.left,e.clientY-r.top);
+    if(ltask==='throw'){trashPick=Math.max(RL.TRASH.lo,Math.min(RL.TRASH.hi,t.x));if(tph==='spawn'||tph==='return'){trash.x=trashPick;trashPick=null}return}
+    t.y=Math.max(0.1,t.y);lt=t;lk=0;ltrail=[];return}
+  down={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId);takeOver();
+  const r=cv.getBoundingClientRect();if(e.pointerType!=='mouse')Object.assign(target,toWorld(e.clientX-r.left,e.clientY-r.top));
+});
+cv.addEventListener('pointerup',e=>{
+  if(down&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<8){takeOver();toggleGrip()}down=null;
+});
+cv.addEventListener('pointercancel',()=>{down=null});
+addEventListener('keydown',e=>{
+  if(e.target.tagName==='BUTTON'||view==='learn')return;
+  const m={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];
+  if(m){e.preventDefault();takeOver();target.x+=m[0]*0.06;target.y+=m[1]*0.06}
+  if(e.key===' '){e.preventDefault();takeOver();toggleGrip()}
+});
+$('auto').addEventListener('click',()=>setMode(mode==='auto'?'manual':'auto'));
+$('elbow').addEventListener('click',()=>{elbowUp=!elbowUp;$('elbow').setAttribute('aria-pressed',elbowUp);$('elbow').textContent=elbowUp?'Elbow up':'Elbow down'});
+$('reset').addEventListener('click',()=>{reset();setMode('auto')});
+
+$('pause').addEventListener('click',()=>{paused=!paused;$('pause').setAttribute('aria-pressed',paused);$('pause').textContent=paused?'Resume':'Pause'});
+$('speed').addEventListener('click',()=>{fast=!fast;$('speed').setAttribute('aria-pressed',fast);$('speed').textContent=fast?'Speed 8×':'Speed 1×'});
+$('restart').addEventListener('click',()=>{newTraining();drawCurve()});
+const TASKS={
+  throw:{sh:'Success rate · picked up and in the bin',cap:'Success rate on 20 trash spots, per generation',lede:'Watch a policy learn to clean up: pick up the trash, throw it in the bin',desc:'Two small policies learn together with evolution strategies. One learns to reach the trash (39 weights); the other learns how hard to swing and when to let go, depending on where the trash was (12 weights). The bin never moves. Click the scene to choose where the next piece of trash falls.',aria:'Robot arm learning to pick up trash and throw it into a bin. Click to choose where the next trash falls.'},
+  reach:{sh:'Success rate · reach within 8 cm',cap:'Average reward per generation, higher is better',lede:'Watch a policy learn to reach, one generation at a time',desc:'Linear policy on 13 features, trained with evolution strategies: 24 nudged copies per generation, each scored on 4 random reaches. Click the scene to move the target.',aria:'Robot arm learning to reach a target. Click to move the target.'}};
+function setTask(t){
+  ltask=t;const d=TASKS[t];
+  $('t-throw').setAttribute('aria-pressed',t==='throw');$('t-reach').setAttribute('aria-pressed',t==='reach');
+  $('sh').textContent=d.sh;$('cap').textContent=d.cap;$('ldesc').textContent=d.desc;
+  if(view==='learn'){$('lede').textContent=d.lede;cv.setAttribute('aria-label',d.aria)}
+  acc=0;drawCurve();
+}
+$('t-throw').addEventListener('click',()=>setTask('throw'));
+$('t-reach').addEventListener('click',()=>setTask('reach'));
+function route(){
+  view=location.hash==='#learn'?'learn':'play';
+  document.querySelectorAll('.learn').forEach(e=>e.hidden=view!=='learn');
+  document.querySelectorAll('.play').forEach(e=>e.hidden=view!=='play');
+  $('tab-learn').toggleAttribute('aria-current',view==='learn');$('tab-play').toggleAttribute('aria-current',view==='play');
+  if(view==='learn'){$('tab-learn').setAttribute('aria-current','page');setTask(ltask)}
+  else{$('tab-play').setAttribute('aria-current','page');$('lede').textContent='Move to steer the gripper · click to grab or drop · fill the bin';cv.setAttribute('aria-label','Robot arm scene. Move the pointer to steer, click or press space to grab and drop.');setMode('auto')}
+  drawCurve();
+}
+addEventListener('hashchange',route);route();
+resize();
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.033,(now-last)/1000);last=now;
+  const n=reduce?1:2;for(let i=0;i<n;i++)step(dt/n);
+  draw();if((uiT+=dt)>0.08){uiT=0;ui()}
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

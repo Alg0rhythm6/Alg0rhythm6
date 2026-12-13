@@ -62,6 +62,12 @@ class Alg0rhythm6:
   </tr>
 </table>
 
+### ⌁ Teaching a robot arm to clean up
+
+<img src="./assets/learning.svg" width="100%" alt="A robot arm learning, generation by generation, to pick up trash and throw it into a bin">
+
+<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. Two tiny policies (39 + 12 weights) trained with evolution strategies, recorded from generation 0 to 200.</sub>
+
 ### ⌁ Stats
 
 <p align="center">
