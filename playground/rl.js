@@ -147,29 +147,35 @@
   // the bin's walls are solid: the can bounces off them instead of passing through
   const WALL = 0.05;
   const binWalls = () => [[BIN.c - BIN.w / 2 - WALL, BIN.c - BIN.w / 2], [BIN.c + BIN.w / 2, BIN.c + BIN.w / 2 + WALL]];
-  function flight(c, keep) {
-    const hb = BSZ / 2, walls = binWalls(), SUB = 4, h = TDT / SUB, path = keep ? [] : null;
-    let { x, y, vx, vy } = c, ang = 0, spin = -vx * 2, still = 0;
+  // one physics tick for a loose can (x, y, vx, vy, a, spin): gravity, the bin's walls and the table.
+  // Returns true if it touched something.
+  function canSub(c, h, walls) {
+    const hb = BSZ / 2; let touch = false;
+    c.vy -= GRAV * h; c.x += c.vx * h; c.y += c.vy * h; c.a += c.spin * h;
+    for (const [w0, w1] of walls) {
+      const ox = Math.min(c.x + hb, w1) - Math.max(c.x - hb, w0), oy = Math.min(c.y + hb, BIN.h) - Math.max(c.y - hb, 0);
+      if (ox <= 0 || oy <= 0) continue;
+      touch = true;
+      if (oy < ox && c.y > BIN.h) { c.y += oy; if (c.vy < 0) c.vy = -c.vy * 0.3; c.vx = c.vx * 0.8 + Math.sign(c.x - (w0 + w1) / 2 || 1) * 4 * h; }   // on the rim: tips off
+      else { const dir = c.x < (w0 + w1) / 2 ? -1 : 1; c.x += dir * ox; if (c.vx * dir < 0) c.vx = -c.vx * 0.35; }  // hit the side
+    }
+    if (c.y < hb) { c.y = hb; touch = true; if (c.vy < 0) c.vy = Math.abs(c.vy) < 0.4 ? 0 : -c.vy * 0.3; c.vx *= 0.85; }
+    if (touch) { c.spin *= 0.9; const q = Math.round(c.a / (Math.PI / 2)) * Math.PI / 2; c.a += (q - c.a) * 0.25; }
+    return touch;
+  }
+  const inBin = c => { const [[, l], [r]] = binWalls(); return c.x > l && c.x < r && c.y < BIN.h; };
+  function flight(c0, keep) {
+    const walls = binWalls(), SUB = 4, h = TDT / SUB, path = keep ? [] : null;
+    const c = { x: c0.x, y: c0.y, vx: c0.vx, vy: c0.vy, a: 0, spin: -c0.vx * 2 };
+    let still = 0;
     for (let k = 0; k < 360; k++) {
       let touch = false;
-      for (let s = 0; s < SUB; s++) {
-        vy -= GRAV * h; x += vx * h; y += vy * h; ang += spin * h;
-        for (const [w0, w1] of walls) {
-          const ox = Math.min(x + hb, w1) - Math.max(x - hb, w0), oy = Math.min(y + hb, BIN.h) - Math.max(y - hb, 0);
-          if (ox <= 0 || oy <= 0) continue;
-          touch = true;
-          if (oy < ox && y > BIN.h) { y += oy; if (vy < 0) vy = -vy * 0.3; vx = vx * 0.8 + Math.sign(x - (w0 + w1) / 2 || 1) * 4 * h; }   // on the rim: tips off
-          else { const dir = x < (w0 + w1) / 2 ? -1 : 1; x += dir * ox; if (vx * dir < 0) vx = -vx * 0.35; }  // hit the side
-        }
-        if (y < hb) { y = hb; touch = true; if (vy < 0) vy = Math.abs(vy) < 0.4 ? 0 : -vy * 0.3; vx *= 0.85; }
-        if (touch) { spin *= 0.9; const q = Math.round(ang / (Math.PI / 2)) * Math.PI / 2; ang += (q - ang) * 0.25; }
-      }
-      if (keep) path.push({ x, y, a: ang });
-      still = touch && Math.hypot(vx, vy) < 0.05 ? still + 1 : 0;
-      if (still > 6 || Math.abs(x) > 4.2) break;
+      for (let s = 0; s < SUB; s++) touch = canSub(c, h, walls) || touch;
+      if (keep) path.push({ x: c.x, y: c.y, a: c.a });
+      still = touch && Math.hypot(c.vx, c.vy) < 0.05 ? still + 1 : 0;
+      if (still > 6 || Math.abs(c.x) > 4.2) break;
     }
-    const [[, l], [r]] = walls;
-    return { path, inside: x > l && x < r && y < BIN.h };
+    return { path, inside: inBin(c) };
   }
   const throwReward = (p, x) => { const s = throwSim(p, x); return -Math.min(s.miss, 4) + (s.inside ? 0.5 : 0); };
 
@@ -375,12 +381,12 @@
   // Reward: get closer to the can, +1 for picking it up, while holding get closer to a release
   // that would land in the bin, +5 if the can ends up in the bin. The shaping terms are
   // differences of a potential, so they guide exploration without changing what is best.
-  const E2E = { T: 150, VM: 6, NO: 17, HOLD_R: 0.08, JERK: 0.1 };
+  const E2E = { T: 150, VM: 6, NO: 19, HOLD_R: 0.13, JERK: 0.1, GRAB_V: 1, SHARP: 0, TIME: 0, CAN_R: 0.09, SUB: 6 };
   function e2eObs(s) {
     const f = fk(s.q), g = f.g, o = [];
     for (let i = 0; i < 3; i++) o.push(Math.sin(f.a[i]), Math.cos(f.a[i]));
     for (let j = 0; j < 3; j++) o.push(s.qd[j] / E2E.VM);
-    o.push(s.hold ? 1 : 0, s.hold ? 0 : s.can.x - g.x, s.hold ? 0 : s.can.y - g.y, BIN.c - g.x, BIN.h + 0.25 - g.y, s.vg.x / 6, s.vg.y / 6, s.t / E2E.T);
+    o.push(s.hold ? 1 : 0, s.hold ? 0 : s.can.x - g.x, s.hold ? 0 : s.can.y - g.y, BIN.c - g.x, BIN.h + 0.25 - g.y, s.vg.x / 6, s.vg.y / 6, s.t / E2E.T, s.hold ? 0 : s.can.vx / 6, s.hold ? 0 : s.can.vy / 6);
     return o;
   }
   // where the can would land (horizontally) if let go now: bottom passing the rim height, else the floor
@@ -393,11 +399,34 @@
   }
   function e2eReset(x, q0) {
     const q = q0.slice();
-    return { q, qd: [0, 0, 0], vg: { x: 0, y: 0 }, hold: false, can: { x, y: BSZ / 2, a: 0 }, t: 0, done: false, m: 0, out: null };
+    return { q, qd: [0, 0, 0], vg: { x: 0, y: 0 }, hold: false, can: { x, y: BSZ / 2, a: 0, vx: 0, vy: 0, spin: 0 }, t: 0, done: false, m: 0, out: null, still: 0 };
   }
-  // one control step; u: raw joint actions (squashed by tanh), ev: gripper event 0/1. Returns the reward.
+  // one control step; u: raw joint actions (squashed by tanh), ev: 1 = gripper closed, 0 = open. Returns the reward.
+  // the forearm and the wrist/gripper are capsules; a can they run into gets pushed, or kicked flying
+  const ARM_PARTS = [['p1', 'p2', 0.05], ['p2', 'g', 0.03]];
+  function bump(c, fa, fb, h) {
+    const R = E2E.CAN_R; let hit = 0;
+    for (const [ka, kb, rad] of ARM_PARTS) {
+      const A = fb[ka], B = fb[kb], ex = B.x - A.x, ey = B.y - A.y;
+      const t = Math.max(0, Math.min(1, ((c.x - A.x) * ex + (c.y - A.y) * ey) / (ex * ex + ey * ey)));
+      const px = A.x + ex * t, py = A.y + ey * t, dx = c.x - px, dy = c.y - py, d = Math.hypot(dx, dy);
+      if (d >= R + rad || d < 1e-9) continue;
+      const nx = dx / d, ny = dy / d;
+      // velocity of the touching point on the arm
+      const A0 = fa[ka], B0 = fa[kb], vx = (px - (A0.x + (B0.x - A0.x) * t)) / h, vy = (py - (A0.y + (B0.y - A0.y) * t)) / h;
+      c.x = px + nx * (R + rad); c.y = Math.max(BSZ / 2, py + ny * (R + rad));
+      const rvx = c.vx - vx, rvy = c.vy - vy, vn = rvx * nx + rvy * ny;
+      if (vn < 0) {
+        c.vx -= 1.5 * vn * nx; c.vy -= 1.5 * vn * ny;            // bounces off the arm (restitution 0.5)
+        const vt = -rvx * ny + rvy * nx;
+        c.vx += 0.3 * vt * ny; c.vy -= 0.3 * vt * nx; c.spin -= vt * 4;   // a glancing blow sets it spinning
+        hit = Math.max(hit, -vn);
+      }
+    }
+    return hit;
+  }
   function e2eStep(s, u, ev, keep) {
-    const g0 = fk(s.q).g;
+    const g0 = fk(s.q).g, q0 = s.q.slice();
     let jerk = 0;
     for (let j = 0; j < 3; j++) { const v = E2E.VM * Math.tanh(u[j]); jerk += (v - s.qd[j]) ** 2; s.qd[j] = v; s.q[j] += v * DT; }
     const g = fk(s.q).g;
@@ -406,14 +435,33 @@
     if (s.t > 0) r -= E2E.JERK * jerk / (E2E.VM ** 2);           // shaking: joint speeds that jump from one step to the next
     if (g.y < 0.03) r -= 0.05;                                   // don't plough through the table
     if (!s.hold) {
-      const d0 = Math.hypot(g0.x - s.can.x, g0.y - s.can.y), d1 = Math.hypot(g.x - s.can.x, g.y - s.can.y);
-      r += 2 * (d0 - d1);
-      if (ev && d1 < E2E.HOLD_R) { s.hold = true; r += 1; s.m = landingMiss(g, s.vg); s.out = { pick: true }; }
+      const c = s.can, d0 = Math.hypot(g0.x - c.x, g0.y - c.y);
+      // it can close on the can only when it ends the step at the can, moving gently relative to it
+      if (ev && Math.hypot(g.x - c.x, g.y - c.y) < E2E.HOLD_R && Math.hypot(s.vg.x - c.vx, s.vg.y - c.vy) < E2E.GRAB_V) {
+        s.hold = true; r += 1; s.m = landingMiss(g, s.vg); s.out = { pick: true };
+        r += 2 * (d0 - Math.hypot(g.x - c.x, g.y - c.y));
+      } else {
+        // otherwise the arm moves through the step in small slices, shoving the can wherever it touches it
+        const walls = binWalls(), n = E2E.SUB, h = DT / n;
+        let fa = fk(q0), touch = false;
+        for (let k = 1; k <= n; k++) {
+          const fb = fk(q0.map((v, j) => v + (s.q[j] - v) * k / n));
+          touch = canSub(c, h, walls) || touch;
+          bump(c, fa, fb, h); fa = fb;
+        }
+        const d1 = Math.hypot(g.x - c.x, g.y - c.y);
+        r += 2 * (d0 - d1) + E2E.SHARP * (Math.exp(-d1 * d1 / 0.01) - Math.exp(-d0 * d0 / 0.01)) - E2E.TIME;
+        // a kicked can that comes to rest in the bin, or out of reach, ends the round
+        s.still = touch && Math.hypot(c.vx, c.vy) < 0.05 ? s.still + 1 : 0;
+        const gone = Math.hypot(c.x - SH.x, c.y - SH.y) > L[0] + L[1] + L[2] - 0.05 || Math.abs(c.x) > 4.2;
+        if (inBin(c) && s.still > 3) { s.done = true; r -= 1; s.out = { pick: false, kickedIn: true }; }
+        else if (gone && (s.still > 3 || Math.abs(c.x) > 4.2)) { s.done = true; r -= 1; s.out = { pick: false, lost: true }; }
+      }
     } else {
-      s.can = { x: g.x, y: g.y, a: 0 };
+      s.can = { x: g.x, y: g.y, a: 0, vx: s.vg.x, vy: s.vg.y, spin: 0 };
       const m = landingMiss(g, s.vg);
       r += 1.5 * (s.m - m); s.m = m;
-      if (ev) {                                                   // let go: the can flies on its own
+      if (!ev) {                                                  // the gripper opens: the can flies on its own
         const fl = flight({ x: g.x, y: g.y, vx: s.vg.x, vy: s.vg.y }, keep), end = keep ? fl.path.at(-1) : null;
         s.hold = false; s.done = true;
         s.out = { pick: true, inside: fl.inside, miss: m, fly: fl.path, rel: s.t };
@@ -429,12 +477,12 @@
     return r;
   }
   function E2EPPO(seed, opt = {}) {
-    // four Gaussian actions: three joint speeds (squashed by tanh) and the gripper, which fires when above 0;
+    // four Gaussian actions: three joint speeds (squashed by tanh) and the gripper, closed when above 0;
     // as the noise shrinks with training, what it does while learning and while running become the same
     const r = rng(seed || 5), A = 4, H = opt.H || 48;
     const EPS = opt.episodes || 24, EPOCHS = opt.epochs || 5, MB = 256, CLIP = 0.2, GAM = 0.99, LAM = 0.95;
     const pi = MLP([E2E.NO, H, H, A], r, 0.1), vf = MLP([E2E.NO, H, H, 1], r, 0.1);
-    pi.params().at(-1)[0][3] = opt.gripBias ?? -1;            // the gripper rarely fires at first
+    pi.params().at(-1)[0][3] = opt.gripBias ?? 0;             // the gripper starts out half open, half closed
     const logstd = new Float64Array(A).fill(opt.std0 ?? -0.5), glogstd = new Float64Array(A);
     let gen = 0;
     const optPi = Adam([...pi.params(), [logstd, glogstd]], () => (opt.lr || 1e-3) * Math.max(0.3, 0.997 ** gen));
@@ -478,7 +526,7 @@
           for (let k = 0; k < A; k++) logstd[k] = Math.max(-2.5, Math.min(0.5, logstd[k]));
           // the gripper's noise follows a schedule instead: it shrinks so the network itself must
           // decide when to let go, rather than leaning on lucky noise that is gone when it just runs
-          logstd[3] = Math.max(-2.5, -0.5 - gen / 120);
+          logstd[3] = Math.max(-2.5, -0.5 - gen / (opt.gripDecay || 400));
         }
       }
       gen++;
