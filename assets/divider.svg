@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 24" width="1200" height="24">
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#22d3ee" stop-opacity="0"/><stop offset=".2" stop-color="#22d3ee"/><stop offset=".5" stop-color="#a78bfa"/><stop offset=".8" stop-color="#f472b6"/><stop offset="1" stop-color="#f472b6" stop-opacity="0"/></linearGradient></defs>
+<style>path{animation:m 4s linear infinite}@keyframes m{to{transform:translateX(-120px)}}@media (prefers-reduced-motion:reduce){path{animation:none}}</style>
+<path d="M0 12 Q30 2 60 12 T120 12 T180 12 T240 12 T300 12 T360 12 T420 12 T480 12 T540 12 T600 12 T660 12 T720 12 T780 12 T840 12 T900 12 T960 12 T1020 12 T1080 12 T1140 12 T1200 12 T1260 12 T1320 12" fill="none" stroke="url(#g)" stroke-width="2" stroke-linecap="round"/>
+</svg>
