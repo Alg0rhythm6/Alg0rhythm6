@@ -66,7 +66,7 @@ class Alg0rhythm6:
 
 <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/#learn"><img src="./assets/learning.svg" width="100%" alt="A robot arm learning, generation by generation, to pick up trash and throw it into a bin"></a>
 
-<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. Two tiny policies (39 + 12 weights) trained with evolution strategies, fast-forwarded through 200 generations with slow motion at the two breakthroughs: the first pick-up (gen 23) and the first throw into the bin (gen 37).</sub>
+<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. One neural network, trained end to end with PPO, steers the joints and decides when to grab and let go. The bin is out of reach, so it has to throw. Played at 8×, slowed to 3× at the breakthroughs: the first pick-up (gen 41), the first throw into the bin (gen 105) and training complete (gen 132). Then the weights freeze and the arm just runs what it learned.</sub>
 
 <p align="center">
   <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/"><img src="https://img.shields.io/badge/%E2%96%B6%20Play-steer%20the%20arm-22d3ee?style=for-the-badge&labelColor=0b0f1a" alt="Play: steer the arm yourself"></a>
@@ -79,7 +79,6 @@ class Alg0rhythm6:
   <img height="165" src="https://github-readme-stats.vercel.app/api?username=Alg0rhythm6&show_icons=true&hide_border=true&bg_color=0b0f1a&title_color=a78bfa&icon_color=22d3ee&text_color=cbd5e1&ring_color=f472b6" alt="GitHub stats">
   <img height="165" src="https://github-readme-stats.vercel.app/api/top-langs/?username=Alg0rhythm6&layout=compact&hide=html,css,scss,javascript,typescript,jupyter%20notebook,qmake&langs_count=5&card_width=360&hide_border=true&bg_color=0b0f1a&title_color=a78bfa&text_color=cbd5e1" alt="Top languages">
 </p>
-
 <img src="./assets/divider.svg" width="100%">
 
 <p align="center"><sub>observe → act → reward → repeat — every algorithm has a rhythm.</sub></p>

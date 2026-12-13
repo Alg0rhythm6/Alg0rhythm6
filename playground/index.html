@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Robot arm playground</title>
-<meta name="claude:search" content="An interactive 2D robot arm you steer with the mouse or a finger: it solves inverse kinematics live, grabs coloured blocks and drops them into a bin for reward, and a scripted policy drives when you let go. A second tab trains policies from scratch with evolution strategies, learning to pick up trash and throw it into a bin, or to reach a target, and plots the reward curve. Also known as a pick-and-place simulator, manipulator toy or reinforcement learning demo.">
+<meta name="claude:search" content="An interactive 2D robot arm you steer with the mouse or a finger: it solves inverse kinematics live, grabs coloured blocks and drops them into a bin for reward, and a scripted policy drives when you let go. A second tab trains policies from scratch, learning to pick up trash and throw it into a bin with one end-to-end PPO network, or to reach a target, and plots the reward curve. Also known as a pick-and-place simulator, manipulator toy or reinforcement learning demo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -77,6 +77,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:#1e293b;border:1px solid #
         <button id="pause" aria-pressed="false">Pause</button>
         <button id="speed" aria-pressed="false">Speed 1×</button>
         <button id="restart">Start over</button>
+        <button id="more" aria-pressed="false">Stop training</button>
       </div>
       <p><small id="ldesc"></small></p>
     </section>
@@ -110,16 +111,24 @@ const $=id=>document.getElementById(id);
 const L1=1.0,L2=0.85,L3=0.32,SH={x:0,y:0.55},BS=0.2;
 const BIN={x0:-1.75,x1:-1.05,h:0.34,t:0.05};
 const COLS=['#22d3ee','#a78bfa','#f472b6','#facc15','#34d399'];
-const VIEW={x0:-2.1,x1:2.2,y0:-0.32,y1:2.05};
+const VIEW_P={x0:-2.1,x1:2.2,y0:-0.32,y1:2.05},VIEW_T={x0:-3.3,x1:2.15,y0:-0.32,y1:2.05};let VIEW=VIEW_P;
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let W=0,H=0,S=1,OX=0,OY=0;
 let q=[1.6,-1.9,-1.2],grip=0,gripCmd=false,held=null;
 let target={x:0.9,y:0.7},mode='auto',elbowUp=true,lastInput=0;
 let reward=0,picks=0,blocks=[],trail=[],phase='seek',pick=null,wait=0;
-let view='play',ltask='throw',es,cre,tes,er,lq,lt,lk,acc=0,paused=false,fast=false,curves={reach:[],throw:[]},succs={reach:0,throw:0},ltrail=[];
-let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,plan=null,tk=0,fi=0,fb=null,ftrail=[],tres=null,trashPick=null;
-function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ES(sd());cre=RL.ES(sd(),RL.trashTarget);tes=RL.ThrowES(sd());er=RL.rng(sd());curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean()}
-function newClean(){const x=trashPick!==null?trashPick:RL.sampleTrash(er);trashPick=null;trash={x,y:1.5,vy:0};tph='spawn';tt=0;rk=0;fb=null;tres=null;ftrail=[];ltrail=[]}
+// per task: once it scores 95%+ fifteen rounds in a row, training stops and the policy just runs
+const mkDone=()=>({on:false,streak:0,at:0,gen:0,n:0,ok:0});let DONE={throw:mkDone(),reach:mkDone()};
+function checkDone(task,rate,gen){const D=DONE[task];D.streak=rate>=0.95?D.streak+1:0;if(D.streak>=15)Object.assign(D,{on:true,at:performance.now(),gen,n:0,ok:0,manual:false})}
+let view='play',ltask='throw',es,er,lq,lt,lk,acc=0,paused=false,spd=1,bgR=0,curves={reach:[],throw:[]},succs={reach:0,throw:0},ltrail=[];
+let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,fi=0,fb=null,ftrail=[],tres=null,trashPick=null;
+// clean-up: ONE network does the whole job (reach, grab, swing, let go). It trains in a worker
+// thread; the page runs the latest copy of its weights, picked up at the start of each round.
+let tw=null,tsnap=null,pol=null,es2=null,eRate=0;const tes={gen:0};
+function workerTrain(){if(!tw)return;const run=!paused&&spd===16&&!DONE.throw.on;tw.postMessage({cmd:'run',on:run})}
+function onWorker(e){const m=e.data;tsnap=m.snap;tes.gen=m.gen;eRate=m.rate;if(!pol)pol=RL.E2EPolicy(tsnap)}
+function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ReachPPO(sd());if(tw)tw.terminate();tw=new Worker('train-worker.js');tw.onmessage=onWorker;pol=null;tes.gen=0;eRate=0;tw.postMessage({cmd:'start',seed:sd()});er=RL.rng(sd());DONE={throw:mkDone(),reach:mkDone()};curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean();workerTrain()}
+function newClean(){const x=trashPick!==null?trashPick:RL.sampleTrash(er);trashPick=null;trash={x,y:1.5,vy:0};tph='spawn';tt=0;rk=0;fb=null;tres=null;es2=null;ftrail=[];ltrail=[]}
 function newEpisode(){lq=RL.sampleStart(er);lt=RL.sampleTarget(er);lk=0;ltrail=[]}
 newTraining();
 
@@ -140,6 +149,7 @@ if(hot&&hot.snapshot)hot.snapshot(()=>({reward,picks}));
 function resize(){
   const r=cv.getBoundingClientRect(),d=devicePixelRatio||1;
   W=r.width;H=r.height;cv.width=W*d;cv.height=H*d;ctx.setTransform(d,0,0,d,0,0);
+  VIEW=view==='learn'&&ltask==='throw'?VIEW_T:VIEW_P;
   S=Math.min(W/(VIEW.x1-VIEW.x0),H/(VIEW.y1-VIEW.y0));
   OX=W/2-S*(VIEW.x0+VIEW.x1)/2;OY=H+S*VIEW.y0;
 }
@@ -241,15 +251,26 @@ function step(dt){
   const g=fk(q).g;trail.push({x:g.x,y:g.y});if(trail.length>70)trail.shift();
 }
 
+// at 16× training runs nonstop in the background: every frame spends up to 12 ms on it,
+// whatever the arm on screen is doing; slower speeds train between rounds
+function bgTrain(){
+  if(spd<16||DONE[ltask].on||ltask==='throw')return;
+  const t0=performance.now();
+  do{bgR=es.step()}while(performance.now()-t0<12);
+}
 function learnStep(dt){
   if(paused)return;
-  if(ltask==='throw'){acc+=dt*(fast?8:1);while(acc>=RL.TDT){acc-=RL.TDT;tstep(RL.TDT)}return}
-  acc+=dt*30*(fast?8:1);
+  if(ltask==='throw'){acc+=dt*spd;bgTrain();while(acc>=RL.TDT){acc-=RL.TDT;tstep(RL.TDT)}return}
+  acc+=dt*30*spd;bgTrain();
   while(acc>=1){
     acc--;
     const a=RL.act(es.w,lq,lt);for(let j=0;j<3;j++)lq[j]+=a[j]*RL.DT;
     const g=fk(lq).g;ltrail.push({x:g.x,y:g.y});if(ltrail.length>RL.T)ltrail.shift();
-    if(++lk>=RL.T){curves.reach.push(es.step());if(curves.reach.length>160)curves.reach.shift();succs.reach=RL.successRate(es.w,RL.rng(5),30);newEpisode();drawCurve()}
+    if(++lk>=RL.T){
+      if(DONE.reach.on){DONE.reach.n++;if(Math.hypot(g.x-lt.x,g.y-lt.y)<0.08)DONE.reach.ok++}   // done: weights stay frozen
+      else{curves.reach.push(spd===16?bgR:es.step());if(curves.reach.length>160)curves.reach.shift();succs.reach=RL.successRate(es.w,RL.rng(5),30);checkDone('reach',succs.reach,es.gen);drawCurve()}
+      newEpisode();
+    }
   }
 }
 const ease=(k)=>k*k*(3-2*k);
@@ -257,23 +278,27 @@ function tstep(h){
   tt+=h;
   const BC=RL.BIN.c;
   if(tph==='return'){const k=Math.min(1,tt/0.5);tq=tq0.map((v,j)=>v+(tgo[j]-v)*ease(k));if(k>=1){tph='spawn';tt=0}}
-  else if(tph==='spawn'){trash.vy-=RL.GRAV*h;trash.y+=trash.vy*h;if(trash.y<=BS/2){trash.y=BS/2;trash.vy=0;tph='reach';tt=0;rk=0;ltrail=[]}}
-  else if(tph==='reach'){
-    if(rk++%2===0){const a=RL.act(cre.w,tq,trash);for(let j=0;j<3;j++)tq[j]+=a[j]*RL.DT;const g=fk(tq).g;ltrail.push({x:g.x,y:g.y})}
-    const g=fk(tq).g,d=Math.hypot(g.x-trash.x,g.y-trash.y);
-    if(d<0.05||rk>=RL.T*2){if(d<0.08){tph='grab';tt=0}else{tres={pick:false,miss:d};tph='result';tt=0}}
+  else if(tph==='spawn'){trash.vy-=RL.GRAV*h;trash.y+=trash.vy*h;if(trash.y<=BS/2){trash.y=BS/2;trash.vy=0;
+    if(tsnap)pol=RL.E2EPolicy(tsnap);   // the newest weights from the trainer
+    es2=RL.e2eReset(trash.x,tq);tph='act';tt=0;rk=0;ltrail=[]}}
+  else if(tph==='act'){
+    // the network acts at 30 Hz: two 1/60 s ticks per control step
+    if(rk++%2===0&&pol){const {u,ev}=pol.act(es2);RL.e2eStep(es2,u,ev,true);tq=es2.q.slice();const g=fk(tq).g;ltrail.push({x:g.x,y:g.y});if(ltrail.length>200)ltrail.shift()}
+    if(es2.done){const o=es2.out;tres={pick:!!o.pick,inside:!!o.inside,miss:o.miss,held:!!o.held};
+      if(o.fly){fb={...o.fly[0]};fi=0;ftrail=[];tph='fly'}else tph='result';tt=0}
   }
-  else if(tph==='grab'){if(tt>0.2){tq0=tq.slice();tgo=RL.liftPose(trash.x);tph='lift';tt=0}}
-  else if(tph==='lift'){const k=Math.min(1,tt/0.5);tq=tq0.map((v,j)=>v+(tgo[j]-v)*ease(k));if(k>=1){plan=RL.throwSim(tes.w,trash.x,true);tk=0;tph='swing';tt=0}}
-  else if(tph==='swing'){tq=plan.path[Math.min(tk++,plan.path.length-1)].slice();if(tk>=plan.path.length){const r=plan.rel;fb={x:r.x,y:r.y,a:0};fi=0;ftrail=[];tph='fly';tt=0}}
   else if(tph==='fly'){
-    const f=plan.fly[Math.min(fi++,plan.fly.length-1)];fb={x:f.x,y:f.y,a:f.a};
+    const f=es2.out.fly[Math.min(fi++,es2.out.fly.length-1)];fb={x:f.x,y:f.y,a:f.a};
     if(ftrail.length<400)ftrail.push({x:fb.x,y:fb.y});
-    if(fi>=plan.fly.length){tres={pick:true,inside:plan.inside,miss:plan.miss};tph='result';tt=0}
+    if(fi>=es2.out.fly.length){tph='result';tt=0}
   }
   else if(tph==='result'&&tt>0.8){
-    for(let i=0,n=fast?5:1;i<n;i++){cre.step();tes.step()}
-    succs.throw=RL.cleanSuccess(cre.w,tes.w,20);curves.throw.push(succs.throw);if(curves.throw.length>160)curves.throw.shift();drawCurve();
+    if(DONE.throw.on){DONE.throw.n++;if(tres.inside)DONE.throw.ok++}   // done: the policy just runs, weights stay frozen
+    else{
+      if(spd<16&&tw)tw.postMessage({cmd:'train',n:spd===8?5:1});   // slower speeds: train between rounds
+      succs.throw=eRate;curves.throw.push(eRate);if(curves.throw.length>160)curves.throw.shift();drawCurve();
+      checkDone('throw',eRate,tes.gen);if(DONE.throw.on)workerTrain();
+    }
     tq0=tq.slice();tgo=RL.sampleStart(er);newClean();tph='return';tt=0;
   }
 }
@@ -327,7 +352,8 @@ function draw(){
   ctx.fillStyle='#f472b6';ctx.fillRect(bx0,Y(BIN.h)-3,BIN.t*S,3);ctx.fillRect(X(B1),Y(BIN.h)-3,BIN.t*S,3);
   ctx.fillStyle='#f472b6cc';ctx.font=`600 ${Math.max(13,S*0.075)}px Inter,sans-serif`;ctx.textAlign='center';
   ctx.fillText('bin  +1',(bx0+bx1)/2,Y(0)+Math.max(18,S*0.12));
-  if(TH&&tres){ctx.fillStyle=tres.inside?'#22d3ee':'#f8fafc';ctx.font=`700 ${Math.max(15,S*0.1)}px "Space Grotesk",Inter,sans-serif`;const msg=!tres.pick?'missed the pick-up':tres.inside?'in!':`missed by ${tres.miss.toFixed(2)} m`,mw=ctx.measureText(msg).width/2,mx=tres.pick?(bx0+bx1)/2:X(trash.x);ctx.fillText(msg,Math.max(mw+10,Math.min(W-mw-10,mx)),tres.pick?Y(BIN.h)-Math.max(14,S*0.1):Y(0.45))}
+  if(view==='learn'&&DONE[ltask].on){const k=(performance.now()-DONE[ltask].at)/1000;if(k<3){ctx.save();ctx.globalAlpha=Math.min(1,k*4,(3-k)*2);ctx.textAlign='center';ctx.fillStyle='#f472b6';ctx.font=`700 ${Math.max(20,S*0.16)}px "Space Grotesk",Inter,sans-serif`;ctx.fillText(DONE[ltask].manual?'training stopped':'training complete ✓',W/2,Y(1.75));ctx.fillStyle='#cbd5e1';ctx.font=`500 ${Math.max(13,S*0.075)}px Inter,sans-serif`;ctx.fillText('now just running the learned policy',W/2,Y(1.75)+Math.max(22,S*0.13));ctx.restore()}}
+  if(TH&&tres){ctx.fillStyle=tres.inside?'#22d3ee':'#f8fafc';ctx.font=`700 ${Math.max(15,S*0.1)}px "Space Grotesk",Inter,sans-serif`;const msg=!tres.pick?'missed the pick-up':tres.held?'never let go':tres.inside?'in!':`missed by ${tres.miss.toFixed(2)} m`,mw=ctx.measureText(msg).width/2,mx=tres.pick?(bx0+bx1)/2:X(trash.x);ctx.fillText(msg,Math.max(mw+10,Math.min(W-mw-10,mx)),tres.pick?Y(BIN.h)-Math.max(14,S*0.1):Y(0.45))}
   }
   if(P){
   // shadows on table
@@ -349,8 +375,8 @@ function draw(){
     ctx.globalAlpha=1;
   }
   if(TH&&trash){
-    const held=tph==='grab'||tph==='lift'||tph==='swing',g=fk(tq).g;
-    const b=fb||(held&&tph!=='grab'?{x:g.x,y:g.y,a:0}:{x:trash.x,y:trash.y,a:0}),s=BS*S;
+    const held=tph==='act'&&es2&&es2.hold,g=fk(tq).g;
+    const b=fb||(held?{x:g.x,y:g.y,a:0}:{x:trash.x,y:trash.y,a:0}),s=BS*S;
     ctx.save();ctx.translate(X(b.x),Y(b.y));ctx.rotate(-b.a);
     ctx.fillStyle='#64748b';rrect(-s*0.36,-s*0.5,s*0.72,s,s*0.12);ctx.fill();
     ctx.fillStyle=COLS[tes.gen%COLS.length];ctx.fillRect(-s*0.36,-s*0.22,s*0.72,s*0.44);
@@ -365,7 +391,7 @@ function draw(){
   ctx.fillStyle=pg;rrect(X(-0.21),Y(SH.y),pw,(SH.y-0.08)*S,10);ctx.fill();
   ctx.fillStyle='#22d3ee';ctx.fillRect(X(-0.21),Y(0.2),pw,0.035*S);
   // arm
-  const Q=P?q:TH?tq:lq,G=P?grip:TH?((tph==='grab'||tph==='lift'||tph==='swing')?0.6:0):0.15;
+  const Q=P?q:TH?tq:lq,G=P?grip:TH?(tph==='act'&&es2&&es2.hold?0.6:0):0.15;
   const f=fk(Q),w1=Math.max(10,S*0.12),w2=Math.max(8,S*0.095);
   capsule(SH,f.p1,w1,'#cbd5e1','#f8fafc');
   capsule(f.p1,f.p2,w2,'#cbd5e1','#f8fafc');
@@ -401,13 +427,14 @@ let uiT=0;
 function ui(){
   const Q=view==='play'?q:ltask==='throw'?tq:lq;
   for(let i=0;i<3;i++){const d=wrap(Q[i])*180/Math.PI;$('q'+i).textContent=d.toFixed(1)+'°';$('g'+i).style.left=(50+d/360*100)+'%'}
-  $('grip').textContent=view==='learn'?(ltask==='throw'?((tph==='grab'||tph==='lift'||tph==='swing')?'holding':'open'):'not used'):held?'holding':gripCmd?'closed':'open';
+  $('grip').textContent=view==='learn'?(ltask==='throw'?(tph==='act'&&es2&&es2.hold?'holding':'open'):'not used'):held?'holding':gripCmd?'closed':'open';
   const g=fk(Q).g;$('ee').textContent=`${g.x.toFixed(2)}, ${g.y.toFixed(2)} m`;
   if(view==='learn'){
-    const E=ltask==='throw'?tes:es,C=curves[ltask],PH={return:'getting ready',spawn:'new trash',reach:'reaching',grab:'picking up',lift:'picking up',swing:'throwing',fly:'throwing',result:'scoring'};
-    $('big').textContent=Math.round(succs[ltask]*100)+'%';$('gen').textContent=`Generation ${E.gen} · ${C.length?(ltask==='throw'?'tested on 20 spots':'last reward '+C[C.length-1].toFixed(2)):'random weights'}`;
-    $('status').innerHTML=paused?'Training <b>paused</b>':`Generation <b>${E.gen}</b> · ${ltask==='throw'?PH[tph]:'episode '+Math.round(lk/RL.T*100)+'%'}${fast?(ltask==='throw'?' · 8× speed, 5 generations a round':' · 8× speed'):''}`;
+    const E=ltask==='throw'?tes:es,C=curves[ltask],PH={return:'getting ready',spawn:'new trash',act:es2&&es2.hold?'swinging':'reaching',fly:'throwing',result:'scoring'};
+    $('big').textContent=Math.round(succs[ltask]*100)+'%';const D=DONE[ltask],unit=ltask==='throw'?'in the bin':'reached';$('gen').textContent=D.on?`${D.manual?`Stopped at generation ${D.gen}`:`Trained in ${D.gen} generations`} · live: ${D.ok}/${D.n} ${unit}`:`Generation ${E.gen} · ${C.length?(ltask==='throw'?'tested on 20 spots':'last reward '+C[C.length-1].toFixed(2)):'random weights'}`;
+    $('status').innerHTML=paused?(D.on?'Policy <b>paused</b>':'Training <b>paused</b>'):D.on?`${D.manual?'Training <b>stopped</b>':'<b>Trained</b> ✓'} · running the policy, no more training · ${ltask==='throw'?PH[tph]:'episode '+Math.round(lk/RL.T*100)+'%'}${D.n?` · ${D.ok}/${D.n} ${unit}`:''}`:`Generation <b>${E.gen}</b> · ${ltask==='throw'?PH[tph]:'episode '+Math.round(lk/RL.T*100)+'%'}${spd===16?' · 16× speed, training nonstop':spd===8?(ltask==='throw'?' · 8× speed, 5 generations a round':' · 8× speed'):''}`;
   }
+  const Dm=DONE[ltask];$('more').textContent=Dm.on?'Keep training':'Stop training';$('more').setAttribute('aria-pressed',Dm.on);
   $('reward').textContent=reward;$('picks').textContent=`${picks} picks · +1 per block in the bin`;
 }
 
@@ -444,18 +471,23 @@ $('auto').addEventListener('click',()=>setMode(mode==='auto'?'manual':'auto'));
 $('elbow').addEventListener('click',()=>{elbowUp=!elbowUp;$('elbow').setAttribute('aria-pressed',elbowUp);$('elbow').textContent=elbowUp?'Elbow up':'Elbow down'});
 $('reset').addEventListener('click',()=>{reset();setMode('auto')});
 
-$('pause').addEventListener('click',()=>{paused=!paused;$('pause').setAttribute('aria-pressed',paused);$('pause').textContent=paused?'Resume':'Pause'});
-$('speed').addEventListener('click',()=>{fast=!fast;$('speed').setAttribute('aria-pressed',fast);$('speed').textContent=fast?'Speed 8×':'Speed 1×'});
+$('pause').addEventListener('click',()=>{paused=!paused;$('pause').setAttribute('aria-pressed',paused);$('pause').textContent=paused?'Resume':'Pause';workerTrain()});
+$('speed').addEventListener('click',()=>{spd=spd===1?8:spd===8?16:1;$('speed').setAttribute('aria-pressed',spd>1);$('speed').textContent=`Speed ${spd}×`;workerTrain()});
 $('restart').addEventListener('click',()=>{newTraining();drawCurve()});
+// one toggle: stop training and just run the current policy, or pick training back up
+$('more').addEventListener('click',()=>{const D=DONE[ltask];
+  if(D.on){D.on=false;D.streak=0}
+  else Object.assign(D,{on:true,at:performance.now(),gen:(ltask==='throw'?tes:es).gen,n:0,ok:0,manual:true});
+  workerTrain()});
 const TASKS={
-  throw:{sh:'Success rate · picked up and in the bin',cap:'Success rate on 20 trash spots, per generation',lede:'Watch a policy learn to clean up: pick up the trash, throw it in the bin',desc:'Two small policies learn together with evolution strategies. One learns to reach the trash (39 weights); the other learns how hard to swing and when to let go, depending on where the trash was (12 weights). The bin never moves. Click the scene to choose where the next piece of trash falls.',aria:'Robot arm learning to pick up trash and throw it into a bin. Click to choose where the next trash falls.'},
-  reach:{sh:'Success rate · reach within 8 cm',cap:'Average reward per generation, higher is better',lede:'Watch a policy learn to reach, one generation at a time',desc:'Linear policy on 13 features, trained with evolution strategies: 24 nudged copies per generation, each scored on 4 random reaches. Click the scene to move the target.',aria:'Robot arm learning to reach a target. Click to move the target.'}};
+  throw:{sh:'Success rate · picked up and in the bin',cap:'Success rate on 20 trash spots, per round',lede:'Watch a policy learn to clean up: pick up the trash, throw it in the bin',desc:'One small neural network does the whole job, trained end to end with PPO: 30 times a second it steers the three joints and decides when to grab and when to let go. The bin is out of reach, so it has to throw. Once it scores 95% fifteen rounds in a row, training stops and the arm just runs what it learned. Click the scene to choose where the next piece of trash falls.',aria:'Robot arm learning to pick up trash and throw it into a bin. Click to choose where the next trash falls.'},
+  reach:{sh:'Success rate · reach within 8 cm',cap:'Average reward per generation, higher is better',lede:'Watch a policy learn to reach, one generation at a time',desc:'PPO with a small neural network: each generation it tries 8 random reaches with a little noise, then nudges the network toward the moves that worked better than expected. Once it reaches 95% fifteen rounds in a row, training stops and it just runs what it learned. Click the scene to move the target.',aria:'Robot arm learning to reach a target. Click to move the target.'}};
 function setTask(t){
   ltask=t;const d=TASKS[t];
   $('t-throw').setAttribute('aria-pressed',t==='throw');$('t-reach').setAttribute('aria-pressed',t==='reach');
   $('sh').textContent=d.sh;$('cap').textContent=d.cap;$('ldesc').textContent=d.desc;
   if(view==='learn'){$('lede').textContent=d.lede;cv.setAttribute('aria-label',d.aria)}
-  acc=0;drawCurve();
+  acc=0;drawCurve();resize();
 }
 $('t-throw').addEventListener('click',()=>setTask('throw'));
 $('t-reach').addEventListener('click',()=>setTask('reach'));
@@ -466,7 +498,7 @@ function route(){
   $('tab-learn').toggleAttribute('aria-current',view==='learn');$('tab-play').toggleAttribute('aria-current',view==='play');
   if(view==='learn'){$('tab-learn').setAttribute('aria-current','page');setTask(ltask)}
   else{$('tab-play').setAttribute('aria-current','page');$('lede').textContent='Move to steer the gripper · click to grab or drop · fill the bin';cv.setAttribute('aria-label','Robot arm scene. Move the pointer to steer, click or press space to grab and drop.');setMode('auto')}
-  drawCurve();
+  drawCurve();resize();
 }
 addEventListener('hashchange',route);route();
 resize();
