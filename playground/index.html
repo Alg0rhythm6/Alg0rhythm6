@@ -103,7 +103,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:#1e293b;border:1px solid #
     </section>
   </aside>
 </main>
-<script src="rl.js?v=2"></script>
+<script src="rl.js?v=3"></script>
 <script>
 {
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
@@ -127,7 +127,7 @@ let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,fi=0
 let tw=null,tsnap=null,pol=null,es2=null,eRate=0;const tes={gen:0};
 function workerTrain(){if(!tw)return;const run=!paused&&spd===16&&!DONE.throw.on;tw.postMessage({cmd:'run',on:run})}
 function onWorker(e){const m=e.data;tsnap=m.snap;tes.gen=m.gen;eRate=m.rate;if(!pol)pol=RL.E2EPolicy(tsnap)}
-function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ReachPPO(sd());if(tw)tw.terminate();tw=new Worker('train-worker.js?v=2');tw.onmessage=onWorker;pol=null;tes.gen=0;eRate=0;tw.postMessage({cmd:'start',seed:sd()});er=RL.rng(sd());DONE={throw:mkDone(),reach:mkDone()};curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean();workerTrain()}
+function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ReachPPO(sd());if(tw)tw.terminate();tw=new Worker('train-worker.js?v=3');tw.onmessage=onWorker;pol=null;tes.gen=0;eRate=0;tw.postMessage({cmd:'start',seed:sd()});er=RL.rng(sd());DONE={throw:mkDone(),reach:mkDone()};curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean();workerTrain()}
 function newClean(){const x=trashPick!==null?trashPick:RL.sampleTrash(er);trashPick=null;trash={x,y:1.5,vy:0};tph='spawn';tt=0;rk=0;fb=null;tres=null;es2=null;ftrail=[];ltrail=[]}
 function newEpisode(){lq=RL.sampleStart(er);lt=RL.sampleTarget(er);lk=0;ltrail=[]}
 newTraining();

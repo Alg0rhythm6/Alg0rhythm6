@@ -66,7 +66,7 @@ class Alg0rhythm6:
 
 <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/#learn"><img src="./assets/learning.svg" width="100%" alt="A robot arm learning, generation by generation, to pick up trash and throw it into a bin"></a>
 
-<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. One neural network, trained end to end with PPO, steers the joints and decides when to grab and let go. The bin is out of reach, so it has to throw. Played at 8×, slowed to 3× at the breakthroughs: the first pick-up (gen 41), the first throw into the bin (gen 105) and training complete (gen 132). Then the weights freeze and the arm just runs what it learned.</sub>
+<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. One neural network, trained end to end with PPO, steers the joints and opens and closes the gripper. The can is a real object: swing into it and it goes flying. The bin is out of reach, so it has to throw. Played at 8×, slowed to 3× at the moments that matter: kicking the can flying while exploring (gen 9), the first pick-up (gen 36), the first throw into the bin (gen 56) and training complete (gen 217). Then the weights freeze and the arm just runs what it learned.</sub>
 
 <p align="center">
   <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/"><img src="https://img.shields.io/badge/%E2%96%B6%20Play-steer%20the%20arm-22d3ee?style=for-the-badge&labelColor=0b0f1a" alt="Play: steer the arm yourself"></a>

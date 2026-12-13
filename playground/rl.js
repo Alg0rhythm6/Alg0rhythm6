@@ -471,7 +471,7 @@
     s.t++;
     if (!s.done && s.t >= E2E.T) {
       s.done = true;
-      if (!s.out) s.out = { pick: false, d: Math.hypot(g.x - s.can.x, g.y - s.can.y) };
+      if (!s.out) { if (inBin(s.can)) { r -= 1; s.out = { pick: false, kickedIn: true }; } else s.out = { pick: false, d: Math.hypot(g.x - s.can.x, g.y - s.can.y) }; }
       else if (s.hold) { r -= 1; s.out = { pick: true, inside: false, held: true, miss: s.m }; }
     }
     return r;
