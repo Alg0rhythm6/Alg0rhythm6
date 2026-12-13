@@ -13,9 +13,8 @@
 
 ### ⌁ About me
 
-I love **reinforcement learning** and **robotics**, especially **robot arms**.<br>
-My favorite part: training a policy in simulation, deploying it to real hardware, and watching it actually move.<br>
-I also enjoy **Linux development**: living in the terminal and tinkering close to the system.
+I'm into **reinforcement learning**: applying it to **robotics** and **games**, and studying the algorithms themselves.<br>
+I also do **embedded development** (ESP32, STM32) and **Linux development**, working close to the hardware.
 
 ```python
 class Alg0rhythm6:
