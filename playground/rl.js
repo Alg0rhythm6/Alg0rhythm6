@@ -375,7 +375,7 @@
   // Reward: get closer to the can, +1 for picking it up, while holding get closer to a release
   // that would land in the bin, +5 if the can ends up in the bin. The shaping terms are
   // differences of a potential, so they guide exploration without changing what is best.
-  const E2E = { T: 150, VM: 6, NO: 17, HOLD_R: 0.08 };
+  const E2E = { T: 150, VM: 6, NO: 17, HOLD_R: 0.08, JERK: 0.1 };
   function e2eObs(s) {
     const f = fk(s.q), g = f.g, o = [];
     for (let i = 0; i < 3; i++) o.push(Math.sin(f.a[i]), Math.cos(f.a[i]));
@@ -398,10 +398,12 @@
   // one control step; u: raw joint actions (squashed by tanh), ev: gripper event 0/1. Returns the reward.
   function e2eStep(s, u, ev, keep) {
     const g0 = fk(s.q).g;
-    for (let j = 0; j < 3; j++) { s.qd[j] = E2E.VM * Math.tanh(u[j]); s.q[j] += s.qd[j] * DT; }
+    let jerk = 0;
+    for (let j = 0; j < 3; j++) { const v = E2E.VM * Math.tanh(u[j]); jerk += (v - s.qd[j]) ** 2; s.qd[j] = v; s.q[j] += v * DT; }
     const g = fk(s.q).g;
     s.vg = { x: (g.x - g0.x) / DT, y: (g.y - g0.y) / DT };
     let r = -0.003 * (s.qd[0] ** 2 + s.qd[1] ** 2 + s.qd[2] ** 2) / (E2E.VM ** 2);
+    if (s.t > 0) r -= E2E.JERK * jerk / (E2E.VM ** 2);           // shaking: joint speeds that jump from one step to the next
     if (g.y < 0.03) r -= 0.05;                                   // don't plough through the table
     if (!s.hold) {
       const d0 = Math.hypot(g0.x - s.can.x, g0.y - s.can.y), d1 = Math.hypot(g.x - s.can.x, g.y - s.can.y);
