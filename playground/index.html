@@ -117,7 +117,7 @@ let q=[1.6,-1.9,-1.2],grip=0,gripCmd=false,held=null;
 let target={x:0.9,y:0.7},mode='auto',elbowUp=true,lastInput=0;
 let reward=0,picks=0,blocks=[],trail=[],phase='seek',pick=null,wait=0;
 let view='play',ltask='throw',es,cre,tes,er,lq,lt,lk,acc=0,paused=false,fast=false,curves={reach:[],throw:[]},succs={reach:0,throw:0},ltrail=[];
-let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,plan=null,tk=0,fb=null,ftrail=[],tres=null,trashPick=null;
+let tq=RL.sampleStart(Math.random),tq0,tgo,tph='spawn',tt=0,rk=0,trash=null,plan=null,tk=0,fi=0,fb=null,ftrail=[],tres=null,trashPick=null;
 function newTraining(){const sd=()=>Math.floor(Math.random()*1e9);es=RL.ES(sd());cre=RL.ES(sd(),RL.trashTarget);tes=RL.ThrowES(sd());er=RL.rng(sd());curves={reach:[],throw:[]};succs={reach:0,throw:0};newEpisode();newClean()}
 function newClean(){const x=trashPick!==null?trashPick:RL.sampleTrash(er);trashPick=null;trash={x,y:1.5,vy:0};tph='spawn';tt=0;rk=0;fb=null;tres=null;ftrail=[];ltrail=[]}
 function newEpisode(){lq=RL.sampleStart(er);lt=RL.sampleTarget(er);lk=0;ltrail=[]}
@@ -265,18 +265,11 @@ function tstep(h){
   }
   else if(tph==='grab'){if(tt>0.2){tq0=tq.slice();tgo=RL.liftPose(trash.x);tph='lift';tt=0}}
   else if(tph==='lift'){const k=Math.min(1,tt/0.5);tq=tq0.map((v,j)=>v+(tgo[j]-v)*ease(k));if(k>=1){plan=RL.throwSim(tes.w,trash.x,true);tk=0;tph='swing';tt=0}}
-  else if(tph==='swing'){tq=plan.path[Math.min(tk++,plan.path.length-1)].slice();if(tk>=plan.path.length){const r=plan.rel;fb={x:r.x,y:r.y,vx:r.vx,vy:r.vy,a:0,rest:false};ftrail=[];tph='fly';tt=0}}
+  else if(tph==='swing'){tq=plan.path[Math.min(tk++,plan.path.length-1)].slice();if(tk>=plan.path.length){const r=plan.rel;fb={x:r.x,y:r.y,a:0};fi=0;ftrail=[];tph='fly';tt=0}}
   else if(tph==='fly'){
-    const py=fb.y,half=RL.BIN.w/2,inner=half-BS/2,near=Math.abs(fb.x-BC)<half+BS/2;
-    fb.vy-=RL.GRAV*h;fb.x+=fb.vx*h;fb.y+=fb.vy*h;fb.a-=fb.vx*h*2;
+    const f=plan.fly[Math.min(fi++,plan.fly.length-1)];fb={x:f.x,y:f.y,a:f.a};
     if(ftrail.length<400)ftrail.push({x:fb.x,y:fb.y});
-    if(py>RL.BIN.h&&fb.y<=RL.BIN.h&&near){
-      if(plan.inside){fb.x=Math.max(BC-inner,Math.min(BC+inner,fb.x));fb.vx=0}
-      else{fb.vx=Math.sign(fb.x-BC||1)*Math.max(0.6,Math.abs(fb.vx)*0.35);fb.vy=Math.abs(fb.vy)*0.25;fb.y=RL.BIN.h+0.001}
-    }
-    if(fb.y<=BS/2){fb.y=BS/2;fb.rest=true}
-    if(Math.abs(fb.x)>3.2||fb.y<-1)fb.rest=true;
-    if(fb.rest){tres={pick:true,inside:plan.inside,miss:plan.miss};tph='result';tt=0}
+    if(fi>=plan.fly.length){tres={pick:true,inside:plan.inside,miss:plan.miss};tph='result';tt=0}
   }
   else if(tph==='result'&&tt>0.8){
     for(let i=0,n=fast?5:1;i<n;i++){cre.step();tes.step()}

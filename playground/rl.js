@@ -129,10 +129,42 @@
       if (keep) path.push(q.slice());
     }
     const vx = (g.x - prev.x) / TDT, vy = (g.y - prev.y) / TDT;
-    const yT = g.y > BIN.h ? BIN.h : BSZ / 2, a = -GRAV / 2, cc = g.y - yT;
-    const tau = (-vy - Math.sqrt(Math.max(0, vy * vy - 4 * a * cc))) / (2 * a);
-    const xl = g.x + vx * tau, miss = Math.abs(xl - BIN.c), inside = miss < BIN.w / 2 - BSZ / 2;
-    return { xl, miss, inside, rel: { x: g.x, y: g.y, vx, vy }, path };
+    // shaping signal: where the can's bottom would pass the rim height on the way down
+    const hb = BSZ / 2, yT = BIN.h + hb, a = -GRAV / 2, cc = g.y - yT, disc = vy * vy - 4 * a * cc;
+    let miss;
+    if (disc >= 0) miss = Math.abs(g.x + vx * (-vy - Math.sqrt(disc)) / (2 * a) - BIN.c);
+    else { const tf = (-vy - Math.sqrt(Math.max(0, vy * vy - 4 * a * (g.y - hb)))) / (2 * a); miss = Math.abs(g.x + vx * Math.max(0, tf) - BIN.c) + 1; }
+    // the real outcome comes from simulating the flight with solid bin walls
+    const fl = flight({ x: g.x, y: g.y, vx, vy }, keep);
+    return { miss, inside: fl.inside, rel: { x: g.x, y: g.y, vx, vy }, path, fly: fl.path };
+  }
+
+  // the bin's walls are solid: the can bounces off them instead of passing through
+  const WALL = 0.05;
+  const binWalls = () => [[BIN.c - BIN.w / 2 - WALL, BIN.c - BIN.w / 2], [BIN.c + BIN.w / 2, BIN.c + BIN.w / 2 + WALL]];
+  function flight(c, keep) {
+    const hb = BSZ / 2, walls = binWalls(), SUB = 4, h = TDT / SUB, path = keep ? [] : null;
+    let { x, y, vx, vy } = c, ang = 0, spin = -vx * 2, still = 0;
+    for (let k = 0; k < 360; k++) {
+      let touch = false;
+      for (let s = 0; s < SUB; s++) {
+        vy -= GRAV * h; x += vx * h; y += vy * h; ang += spin * h;
+        for (const [w0, w1] of walls) {
+          const ox = Math.min(x + hb, w1) - Math.max(x - hb, w0), oy = Math.min(y + hb, BIN.h) - Math.max(y - hb, 0);
+          if (ox <= 0 || oy <= 0) continue;
+          touch = true;
+          if (oy < ox && y > BIN.h) { y += oy; if (vy < 0) vy = -vy * 0.3; vx = vx * 0.8 + Math.sign(x - (w0 + w1) / 2 || 1) * 4 * h; }   // on the rim: tips off
+          else { const dir = x < (w0 + w1) / 2 ? -1 : 1; x += dir * ox; if (vx * dir < 0) vx = -vx * 0.35; }  // hit the side
+        }
+        if (y < hb) { y = hb; touch = true; if (vy < 0) vy = Math.abs(vy) < 0.4 ? 0 : -vy * 0.3; vx *= 0.85; }
+        if (touch) { spin *= 0.9; const q = Math.round(ang / (Math.PI / 2)) * Math.PI / 2; ang += (q - ang) * 0.25; }
+      }
+      if (keep) path.push({ x, y, a: ang });
+      still = touch && Math.hypot(vx, vy) < 0.05 ? still + 1 : 0;
+      if (still > 6 || Math.abs(x) > 3.2) break;
+    }
+    const [[, l], [r]] = walls;
+    return { path, inside: x > l && x < r && y < BIN.h };
   }
   const throwReward = (p, x) => { const s = throwSim(p, x); return -Math.min(s.miss, 4) + (s.inside ? 0.5 : 0); };
 
@@ -182,5 +214,5 @@
   }
 
   root.RL = { L, SH, DT, T, fk, act, rollout, ES, rng, sampleTarget, sampleStart, successRate,
-    BIN, TRASH, BSZ, GRAV, TDT, sampleTrash, ik, liftPose, throwSim, ThrowES, trashTarget, cleanSuccess };
+    BIN, WALL, TRASH, BSZ, GRAV, TDT, flight, sampleTrash, ik, liftPose, throwSim, ThrowES, trashTarget, cleanSuccess };
 })(typeof window !== 'undefined' ? window : globalThis);

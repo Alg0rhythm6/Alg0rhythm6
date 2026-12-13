@@ -66,7 +66,7 @@ class Alg0rhythm6:
 
 <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/#learn"><img src="./assets/learning.svg" width="100%" alt="A robot arm learning, generation by generation, to pick up trash and throw it into a bin"></a>
 
-<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. Two tiny policies (39 + 12 weights) trained with evolution strategies, fast-forwarded through 200 generations with slow motion at the two breakthroughs: the first pick-up (gen 13) and the first throw into the bin (gen 108).</sub>
+<sub>Trash lands at a random spot; the arm learns to pick it up and throw it into the bin. Two tiny policies (39 + 12 weights) trained with evolution strategies, fast-forwarded through 200 generations with slow motion at the two breakthroughs: the first pick-up (gen 23) and the first throw into the bin (gen 37).</sub>
 
 <p align="center">
   <a href="https://alg0rhythm6.github.io/Alg0rhythm6/playground/"><img src="https://img.shields.io/badge/%E2%96%B6%20Play-steer%20the%20arm-22d3ee?style=for-the-badge&labelColor=0b0f1a" alt="Play: steer the arm yourself"></a>
